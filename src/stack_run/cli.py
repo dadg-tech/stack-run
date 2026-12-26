@@ -9,6 +9,7 @@ bounded head/tail is printed together with the path to the full log.
 
 from __future__ import annotations
 
+import re
 import errno
 import os
 import signal
@@ -21,6 +22,7 @@ import uuid
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import __version__
+from .diagnostics import excerpts
 
 PROGRAM = "stack-run"
 
@@ -54,8 +56,10 @@ usage: stack-run [OPTION ...] [--] COMMAND [ARG ...]
 
 Combined stdout and stderr are written to a private log file. If the log is
 at most --max-inline bytes it is printed verbatim and removed; otherwise the
-first --head-bytes and last --tail-bytes bytes are printed with a marker that
+head and tail share their budget with diagnostic excerpts. A marker
 reports the number of omitted bytes and the path to the full log.
+
+Read a saved log with stack-run --raw ID [FIRST:LAST].
 
 Options must come before COMMAND (or before --). Everything after the first
 non-option argument, or after --, is passed to COMMAND unchanged.
@@ -349,9 +353,53 @@ def _unlink_quietly(path: str, dir_fd: Optional[int] = None) -> None:
         pass
 
 
+def read_saved(args):
+    if len(args) not in (2, 3) or not re.fullmatch(r"[a-f0-9]{32}", args[1]):
+        return 2
+    start, end = 1, None
+    if len(args) == 3:
+        if not re.fullmatch(r"[1-9]\d{0,9}:[1-9]\d{0,9}", args[2]):
+            return 2
+        start, end = map(int, args[2].split(":"))
+        if end < start:
+            return 2
+    _, directory = _open_private_dir(os.environ.get(ENV_LOG_DIR) or None)
+    try:
+        name = LOG_PREFIX + args[1] + LOG_SUFFIX
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            return 1
+        fd = os.open(name, os.O_RDONLY | _O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as log:
+            meta = os.fstat(fd)
+            if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_nlink != 1
+                    or meta.st_mode & 0o077 or time.time() - meta.st_mtime > MAX_AGE_SECONDS):
+                return 1
+            line = 1
+            while end is None or line <= end:
+                part = log.readline(65536)
+                if not part:
+                    break
+                if line >= start:
+                    write_out(part)
+                line += int(part.endswith(b"\n"))
+        return 0
+    finally:
+        os.close(directory)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Entry point. *argv* excludes the program name; defaults to sys.argv[1:]."""
     args = list(sys.argv[1:] if argv is None else argv)
+
+    if args[:1] == ["--raw"]:
+        try:
+            return read_saved(args)
+        except BrokenPipeError:
+            _silence_broken_stdout()
+            return 0
+        except (OSError, UsageError):
+            return 1
 
     try:
         options = parse_options(args)
@@ -454,6 +502,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     tail_start = max(len(head), size - tail_bytes)
                     log.seek(tail_start, os.SEEK_SET)
                     tail = log.read(size - tail_start)
+                    budget = min(1500, (len(head) + len(tail)) // 4)
+                    reserve = max(min(len(head), budget // 2), budget - len(tail))
+                    detail = excerpts(log, len(head) - reserve, tail_start + budget - reserve, budget)
+                    if detail:
+                        take = max(min(len(head), len(detail) // 2), len(detail) - len(tail))
+                        head = head[:len(head) - take]
+                        tail = tail[len(detail) - take:]
         except OSError as exc:
             sys.stderr.write("%s: cannot read log %s: %s\n" % (PROGRAM, log_path, exc))
             return 1
@@ -469,6 +524,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             omitted = size - len(head) - len(tail)
             try:
                 write_out(head)
+                write_out(detail)
                 write_out(
                     (
                         "\n[stack-run: %d bytes omitted; full log: %s]\n"

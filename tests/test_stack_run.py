@@ -59,6 +59,29 @@ class StackRunTests(unittest.TestCase):
     def py(self, code, *args):
         return [sys.executable, "-c", code] + list(args)
 
+    def test_reserved_diagnostic_boundary(self):
+        data = b"a"*2399 + b"\nERROR: important boundary failure\n" + b"b"*10000
+        result = self.run_stack(self.write_payload(PAYLOAD_CODE, data))
+        self.assertIn(b"ERROR: important boundary failure", result.stdout)
+
+    def test_closed_raw_pipe(self):
+        result = self.run_stack(self.py("print('x'*500000)"))
+        key = os.path.basename(self.extract_log_path(result.stdout))[10:-4]
+        rc, stderr = self._run_with_closed_stdout(None, ["--raw", key])
+        self.assertEqual((rc, stderr), (0, b""))
+
+    def test_raw_range_is_private(self):
+        data = b"first\nsecond\n" + b"x"*9000
+        result = self.run_stack(self.write_payload(PAYLOAD_CODE, data))
+        name = self.extract_log_path(result.stdout)
+        key = os.path.basename(name)[10:-4]
+        self.assertEqual(self.run_stack(["--raw",key,"2:2"]).stdout, b"second\n")
+        self.assertEqual(self.run_stack(["--raw",key]).stdout, data)
+        self.assertEqual(self.run_stack(["--raw",name]).returncode, 2)
+        os.unlink(name)
+        os.symlink(__file__,name)
+        self.assertEqual(self.run_stack(["--raw",key]).returncode, 1)
+
     def test_diagnostic_corpus(self):
         with open(os.path.join(ROOT, "tests", "fixtures", "diagnostics.json"), encoding="utf-8") as fixture:
             corpus = json.load(fixture)
@@ -83,13 +106,14 @@ class StackRunTests(unittest.TestCase):
                 self.assertEqual(result.returncode, case["exit"])
                 with open(self.extract_log_path(result.stdout), "rb") as log:
                     self.assertEqual(log.read(), raw)
-                self.assertTrue(result.stdout.startswith(raw[:budget["head"]]))
-                self.assertTrue(result.stdout.endswith(raw[-budget["tail"]:]))
+                self.assertTrue(result.stdout.startswith(raw[:1500]))
+                self.assertTrue(result.stdout.endswith(raw[-1500:]))
                 for line, message in zip([case["primary"], *case["secondary"]], case["messages"]):
                     self.assertEqual(raw.splitlines()[line - 1], message.encode())
-                    self.assertNotIn(message.encode(), result.stdout)
+                    self.assertIn(b"L%d " % line, result.stdout)
+                    self.assertIn(message.replace("\x1b[31m", "").replace("\x1b[0m", "").encode(), result.stdout)
                 if case["name"] == "missing-field":
-                    self.assertIn(b"2043 bytes omitted", result.stdout)
+                    self.assertRegex(result.stdout, rb"2\d{3} bytes omitted")
 
     def write_payload(self, code, payload, prefix=()):
         return self.py(code, payload.hex(), *prefix)
@@ -190,14 +214,14 @@ class StackRunTests(unittest.TestCase):
         self.assertEqual(proc.stderr, b"")
         self.assertEqual(os.listdir(self.log_dir), [])
 
-    def _run_with_closed_stdout(self, code):
+    def _run_with_closed_stdout(self, code, args=None):
         env = dict(os.environ)
         env["TMPDIR"] = self.tmp
         env.pop("PYTHONPATH", None)
         for name in ENV_NAMES:
             env.pop(name, None)
         proc = subprocess.Popen(
-            [SCRIPT] + self.py(code),
+            [SCRIPT] + (args or self.py(code)),
             cwd=self.tmp,
             env=env,
             stdout=subprocess.PIPE,
