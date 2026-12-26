@@ -395,6 +395,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args[:1] == ["--raw"]:
         try:
             return read_saved(args)
+        except BrokenPipeError:
+            _silence_broken_stdout()
+            return 0
         except (OSError, UsageError):
             return 1
 
@@ -499,7 +502,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     tail_start = max(len(head), size - tail_bytes)
                     log.seek(tail_start, os.SEEK_SET)
                     tail = log.read(size - tail_start)
-                    detail = excerpts(log, len(head), tail_start, min(1500, (len(head) + len(tail)) // 4))
+                    budget = min(1500, (len(head) + len(tail)) // 4)
+                    reserve = max(min(len(head), budget // 2), budget - len(tail))
+                    detail = excerpts(log, len(head) - reserve, tail_start + budget - reserve, budget)
                     if detail:
                         take = max(min(len(head), len(detail) // 2), len(detail) - len(tail))
                         head = head[:len(head) - take]

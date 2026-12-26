@@ -59,6 +59,17 @@ class StackRunTests(unittest.TestCase):
     def py(self, code, *args):
         return [sys.executable, "-c", code] + list(args)
 
+    def test_reserved_diagnostic_boundary(self):
+        data = b"a"*2399 + b"\nERROR: important boundary failure\n" + b"b"*10000
+        result = self.run_stack(self.write_payload(PAYLOAD_CODE, data))
+        self.assertIn(b"ERROR: important boundary failure", result.stdout)
+
+    def test_closed_raw_pipe(self):
+        result = self.run_stack(self.py("print('x'*500000)"))
+        key = os.path.basename(self.extract_log_path(result.stdout))[10:-4]
+        rc, stderr = self._run_with_closed_stdout(None, ["--raw", key])
+        self.assertEqual((rc, stderr), (0, b""))
+
     def test_raw_range_is_private(self):
         data = b"first\nsecond\n" + b"x"*9000
         result = self.run_stack(self.write_payload(PAYLOAD_CODE, data))
@@ -203,14 +214,14 @@ class StackRunTests(unittest.TestCase):
         self.assertEqual(proc.stderr, b"")
         self.assertEqual(os.listdir(self.log_dir), [])
 
-    def _run_with_closed_stdout(self, code):
+    def _run_with_closed_stdout(self, code, args=None):
         env = dict(os.environ)
         env["TMPDIR"] = self.tmp
         env.pop("PYTHONPATH", None)
         for name in ENV_NAMES:
             env.pop(name, None)
         proc = subprocess.Popen(
-            [SCRIPT] + self.py(code),
+            [SCRIPT] + (args or self.py(code)),
             cwd=self.tmp,
             env=env,
             stdout=subprocess.PIPE,
