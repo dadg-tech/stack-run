@@ -1,0 +1,9 @@
+{
+  "budget": {"max_inline": 6000, "head": 3000, "tail": 3000},
+  "cases": [
+    {"name":"missing-field","prefix":4000,"suffix":4000,"messages":["FAIL: missing required field customer_id"],"primary":2,"secondary":[],"exit":7},
+    {"name":"ansi-mixed","prefix":4000,"suffix":4000,"messages":["\u001b[31merror TS2304: Cannot find name x\u001b[0m","FAIL: build failed"],"primary":2,"secondary":[3],"exit":1},
+    {"name":"long-line","prefix":18000,"suffix":4200,"messages":["ValueError: invalid fixture","RuntimeError: worker exited"],"primary":2,"secondary":[3],"exit":2},
+    {"name":"utf8-boundary","prefix":2999,"suffix":4000,"split":"я","messages":["FAIL: invalid input"],"primary":2,"secondary":[],"exit":3}
+  ]
+}

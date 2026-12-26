@@ -59,6 +59,38 @@ class StackRunTests(unittest.TestCase):
     def py(self, code, *args):
         return [sys.executable, "-c", code] + list(args)
 
+    def test_diagnostic_corpus(self):
+        with open(os.path.join(ROOT, "tests", "fixtures", "diagnostics.json"), encoding="utf-8") as fixture:
+            corpus = json.load(fixture)
+        budget = corpus["budget"]
+        for case in corpus["cases"]:
+            with self.subTest(case=case["name"]):
+                first = b"a" * case["prefix"] + case.get("split", "").encode() + b"\n"
+                diagnostics = ("\n".join(case["messages"]) + "\n").encode()
+                last = b"b" * case["suffix"] + b"\n"
+                raw = first + diagnostics + last
+                command = self.py(
+                    "import os,sys; os.write(1,bytes.fromhex(sys.argv[1])); "
+                    "os.write(2,bytes.fromhex(sys.argv[2])); os.write(1,bytes.fromhex(sys.argv[3])); "
+                    "sys.exit(int(sys.argv[4]))",
+                    first.hex(), diagnostics.hex(), last.hex(), str(case["exit"]),
+                )
+                result = self.run_stack(command, env_extra={
+                    "STACK_RUN_MAX_INLINE": str(budget["max_inline"]),
+                    "STACK_RUN_HEAD_BYTES": str(budget["head"]),
+                    "STACK_RUN_TAIL_BYTES": str(budget["tail"]),
+                })
+                self.assertEqual(result.returncode, case["exit"])
+                with open(self.extract_log_path(result.stdout), "rb") as log:
+                    self.assertEqual(log.read(), raw)
+                self.assertTrue(result.stdout.startswith(raw[:budget["head"]]))
+                self.assertTrue(result.stdout.endswith(raw[-budget["tail"]:]))
+                for line, message in zip([case["primary"], *case["secondary"]], case["messages"]):
+                    self.assertEqual(raw.splitlines()[line - 1], message.encode())
+                    self.assertNotIn(message.encode(), result.stdout)
+                if case["name"] == "missing-field":
+                    self.assertIn(b"2043 bytes omitted", result.stdout)
+
     def write_payload(self, code, payload, prefix=()):
         return self.py(code, payload.hex(), *prefix)
 
