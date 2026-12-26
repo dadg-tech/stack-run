@@ -9,6 +9,7 @@ bounded head/tail is printed together with the path to the full log.
 
 from __future__ import annotations
 
+import re
 import errno
 import os
 import signal
@@ -350,9 +351,50 @@ def _unlink_quietly(path: str, dir_fd: Optional[int] = None) -> None:
         pass
 
 
+def read_saved(args):
+    if len(args) not in (2, 3) or not re.fullmatch(r"[a-f0-9]{32}", args[1]):
+        return 2
+    start, end = 1, None
+    if len(args) == 3:
+        if not re.fullmatch(r"[1-9]\d{0,9}:[1-9]\d{0,9}", args[2]):
+            return 2
+        start, end = map(int, args[2].split(":"))
+        if end < start:
+            return 2
+    _, directory = _open_private_dir(os.environ.get(ENV_LOG_DIR) or None)
+    try:
+        name = LOG_PREFIX + args[1] + LOG_SUFFIX
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            return 1
+        fd = os.open(name, os.O_RDONLY | _O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as log:
+            meta = os.fstat(fd)
+            if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_nlink != 1
+                    or meta.st_mode & 0o077 or time.time() - meta.st_mtime > MAX_AGE_SECONDS):
+                return 1
+            line = 1
+            while end is None or line <= end:
+                part = log.readline(65536)
+                if not part:
+                    break
+                if line >= start:
+                    write_out(part)
+                line += int(part.endswith(b"\n"))
+        return 0
+    finally:
+        os.close(directory)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Entry point. *argv* excludes the program name; defaults to sys.argv[1:]."""
     args = list(sys.argv[1:] if argv is None else argv)
+
+    if args[:1] == ["--raw"]:
+        try:
+            return read_saved(args)
+        except (OSError, UsageError):
+            return 1
 
     try:
         options = parse_options(args)

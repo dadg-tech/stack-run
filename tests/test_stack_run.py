@@ -59,6 +59,18 @@ class StackRunTests(unittest.TestCase):
     def py(self, code, *args):
         return [sys.executable, "-c", code] + list(args)
 
+    def test_raw_range_is_private(self):
+        data = b"first\nsecond\n" + b"x"*9000
+        result = self.run_stack(self.write_payload(PAYLOAD_CODE, data))
+        name = self.extract_log_path(result.stdout)
+        key = os.path.basename(name)[10:-4]
+        self.assertEqual(self.run_stack(["--raw",key,"2:2"]).stdout, b"second\n")
+        self.assertEqual(self.run_stack(["--raw",key]).stdout, data)
+        self.assertEqual(self.run_stack(["--raw",name]).returncode, 2)
+        os.unlink(name)
+        os.symlink(__file__,name)
+        self.assertEqual(self.run_stack(["--raw",key]).returncode, 1)
+
     def test_diagnostic_corpus(self):
         with open(os.path.join(ROOT, "tests", "fixtures", "diagnostics.json"), encoding="utf-8") as fixture:
             corpus = json.load(fixture)
