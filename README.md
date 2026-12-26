@@ -95,3 +95,11 @@ The test suite runs the real CLI from `bin/stack-run` against temporary director
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Inspect retained diagnostics
+
+Large logs reserve part of the configured head and tail for numbered errors or a middle sample.
+Use stack-run --raw ID for the private log or stack-run --raw ID 12:30 for an inclusive line range.
+ID is the 32-character hexadecimal part of the log name. The same STACK_RUN_LOG_DIR must be in use.
+Logs older than 24 hours are unavailable. Run python3 tests/benchmark.py to compare the local
+executable with the old head/tail budget and an optional rtk err on PATH.

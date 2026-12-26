@@ -56,8 +56,10 @@ usage: stack-run [OPTION ...] [--] COMMAND [ARG ...]
 
 Combined stdout and stderr are written to a private log file. If the log is
 at most --max-inline bytes it is printed verbatim and removed; otherwise the
-first --head-bytes and last --tail-bytes bytes are printed with a marker that
+head and tail share their budget with diagnostic excerpts. A marker
 reports the number of omitted bytes and the path to the full log.
+
+Read a saved log with stack-run --raw ID [FIRST:LAST].
 
 Options must come before COMMAND (or before --). Everything after the first
 non-option argument, or after --, is passed to COMMAND unchanged.
