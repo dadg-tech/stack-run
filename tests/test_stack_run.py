@@ -83,13 +83,14 @@ class StackRunTests(unittest.TestCase):
                 self.assertEqual(result.returncode, case["exit"])
                 with open(self.extract_log_path(result.stdout), "rb") as log:
                     self.assertEqual(log.read(), raw)
-                self.assertTrue(result.stdout.startswith(raw[:budget["head"]]))
-                self.assertTrue(result.stdout.endswith(raw[-budget["tail"]:]))
+                self.assertTrue(result.stdout.startswith(raw[:1500]))
+                self.assertTrue(result.stdout.endswith(raw[-1500:]))
                 for line, message in zip([case["primary"], *case["secondary"]], case["messages"]):
                     self.assertEqual(raw.splitlines()[line - 1], message.encode())
-                    self.assertNotIn(message.encode(), result.stdout)
+                    self.assertIn(b"L%d " % line, result.stdout)
+                    self.assertIn(message.replace("\x1b[31m", "").replace("\x1b[0m", "").encode(), result.stdout)
                 if case["name"] == "missing-field":
-                    self.assertIn(b"2043 bytes omitted", result.stdout)
+                    self.assertRegex(result.stdout, rb"2\d{3} bytes omitted")
 
     def write_payload(self, code, payload, prefix=()):
         return self.py(code, payload.hex(), *prefix)

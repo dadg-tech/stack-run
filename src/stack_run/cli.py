@@ -21,6 +21,7 @@ import uuid
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import __version__
+from .diagnostics import excerpts
 
 PROGRAM = "stack-run"
 
@@ -454,6 +455,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     tail_start = max(len(head), size - tail_bytes)
                     log.seek(tail_start, os.SEEK_SET)
                     tail = log.read(size - tail_start)
+                    detail = excerpts(log, len(head), tail_start, min(1500, (len(head) + len(tail)) // 4))
+                    if detail:
+                        take = max(min(len(head), len(detail) // 2), len(detail) - len(tail))
+                        head = head[:len(head) - take]
+                        tail = tail[len(detail) - take:]
         except OSError as exc:
             sys.stderr.write("%s: cannot read log %s: %s\n" % (PROGRAM, log_path, exc))
             return 1
@@ -469,6 +475,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             omitted = size - len(head) - len(tail)
             try:
                 write_out(head)
+                write_out(detail)
                 write_out(
                     (
                         "\n[stack-run: %d bytes omitted; full log: %s]\n"
